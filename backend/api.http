@@ -1,0 +1,242 @@
+### Task API — manual requests
+# Works with VS Code "REST Client" (humao.rest-client) and JetBrains HTTP Client.
+#
+# Workflow: run "seed" → "admin login" → "latest email" → paste the code into
+# @adminCode → "admin verify" (token captured automatically) → admin requests.
+# Repeat with James for staff requests.
+#
+# Named requests (# @name) let later requests reference earlier responses, e.g.
+# {{adminLogin.response.body.login_challenge_id}}.
+
+@baseUrl = http://localhost:8080
+@adminEmail = admin@example.com
+@adminPassword = Admin@12345
+@jamesEmail = jamesbond@example.com
+@jamesPassword = Bond@007007
+
+# Paste codes from GET /dev/email-logs/latest (or the backend console log)
+@adminCode = 000000
+@jamesCode = 000000
+
+# Captured from verify responses
+@adminToken = {{adminVerify.response.body.access_token}}
+@jamesToken = {{jamesVerify.response.body.access_token}}
+
+# Set to a real task id (e.g. from "create task" / "list tasks")
+@taskId = {{createTask.response.body.id}}
+
+############################################################
+# Health
+############################################################
+
+### Health check
+GET {{baseUrl}}/health
+
+############################################################
+# Dev-only (APP_ENV=development + ENABLE_DEV_ENDPOINTS=true)
+############################################################
+
+### Seed / reset Admin + James Bond (idempotent)
+POST {{baseUrl}}/seed/users
+
+### Latest dev email (any recipient)
+GET {{baseUrl}}/dev/email-logs/latest
+
+### Latest dev email for Admin
+GET {{baseUrl}}/dev/email-logs/latest?email={{adminEmail}}
+
+### Latest dev email for James
+GET {{baseUrl}}/dev/email-logs/latest?email={{jamesEmail}}
+
+############################################################
+# Auth — Admin
+############################################################
+
+### Admin login → login_challenge_id (no JWT)
+# @name adminLogin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+### Admin verify 2FA → JWT
+# @name adminVerify
+POST {{baseUrl}}/auth/verify-2fa
+Content-Type: application/json
+
+{
+  "login_challenge_id": "{{adminLogin.response.body.login_challenge_id}}",
+  "code": "{{adminCode}}"
+}
+
+### Wrong password → 401
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "wrong-password"
+}
+
+### Empty fields → 400
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "",
+  "password": ""
+}
+
+### Wrong 2FA code → 401
+POST {{baseUrl}}/auth/verify-2fa
+Content-Type: application/json
+
+{
+  "login_challenge_id": "{{adminLogin.response.body.login_challenge_id}}",
+  "code": "999999"
+}
+
+### Current user (admin)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{adminToken}}
+
+### No token → 401
+GET {{baseUrl}}/auth/me
+
+############################################################
+# Users (admin)
+############################################################
+
+### List staff users
+GET {{baseUrl}}/users?role=staff
+Authorization: Bearer {{adminToken}}
+
+### List all users
+GET {{baseUrl}}/users
+Authorization: Bearer {{adminToken}}
+
+############################################################
+# Tasks (admin)
+############################################################
+
+### Create task
+# @name createTask
+POST {{baseUrl}}/tasks
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": "Prepare mission briefing",
+  "description": "Brief 007 on the next assignment",
+  "priority": "high",
+  "status": "todo"
+}
+
+### Create task (defaults: priority=medium, status=todo)
+POST {{baseUrl}}/tasks
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": "Inspect Aston Martin DB5"
+}
+
+### Create task with empty title → 400
+POST {{baseUrl}}/tasks
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "title": ""
+}
+
+### List all tasks (newest first)
+# @name listTasks
+GET {{baseUrl}}/tasks
+Authorization: Bearer {{adminToken}}
+
+### Update task (invalidates assignee's cache)
+PATCH {{baseUrl}}/tasks/{{taskId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "status": "in_progress",
+  "priority": "high"
+}
+
+### Assign tasks to James (replace ids with 3 real task ids)
+POST {{baseUrl}}/tasks/assign
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "task_ids": [
+    "{{listTasks.response.body.tasks[0].id}}",
+    "{{listTasks.response.body.tasks[1].id}}",
+    "{{listTasks.response.body.tasks[2].id}}"
+  ],
+  "assignee_email": "{{jamesEmail}}"
+}
+
+### Assign to unknown user → 404
+POST {{baseUrl}}/tasks/assign
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "task_ids": ["{{taskId}}"],
+  "assignee_email": "nobody@example.com"
+}
+
+############################################################
+# Auth — James Bond (staff)
+############################################################
+
+### James login
+# @name jamesLogin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{jamesEmail}}",
+  "password": "{{jamesPassword}}"
+}
+
+### James verify 2FA
+# @name jamesVerify
+POST {{baseUrl}}/auth/verify-2fa
+Content-Type: application/json
+
+{
+  "login_challenge_id": "{{jamesLogin.response.body.login_challenge_id}}",
+  "code": "{{jamesCode}}"
+}
+
+### Current user (james)
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{jamesToken}}
+
+### James creates a task → 403
+POST {{baseUrl}}/tasks
+Authorization: Bearer {{jamesToken}}
+Content-Type: application/json
+
+{
+  "title": "Unauthorized task by James"
+}
+
+### James lists all tasks → 403
+GET {{baseUrl}}/tasks
+Authorization: Bearer {{jamesToken}}
+
+### View my tasks (1st call → cache.hit=false)
+GET {{baseUrl}}/tasks/view-my-tasks
+Authorization: Bearer {{jamesToken}}
+
+### View my tasks (2nd call → cache.hit=true)
+GET {{baseUrl}}/tasks/view-my-tasks
+Authorization: Bearer {{jamesToken}}
