@@ -1,0 +1,41 @@
+# Local infrastructure for the task app.
+# Only Postgres and Redis run in containers; the Rust API (backend/) and the
+# React app (frontend/) run natively with `cargo run` / `npm run dev`.
+#
+#   docker compose up -d        # start
+#   docker compose down         # stop (keep data)
+#   docker compose down -v      # stop and wipe the database volume (fresh state)
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: taskapp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: taskapp
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d taskapp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: taskapp-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
